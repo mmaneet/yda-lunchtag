@@ -2,9 +2,7 @@
 
 Member resources portal for the Yale Debate Association. Features live as tabs; the first (and currently only) live feature is **LunchTag**, a weekly lunch-pairing system: it generates draft pairings honoring member strikes/boosts, lets admins edit and confirm them, and keeps history so people aren't repeatedly paired together. Future features (YDBoba, Events Schedule, Tournament Registration, Reimbursements) are registered in `TABS` but hidden until they ship.
 
-The public YDA website (Squarespace) is separate and out of scope here — see [CLAUDE.md](CLAUDE.md) for the full architecture, governance rules, and roadmap.
-
-**Never commit the database, database dumps, member names/emails, or secrets.** The repo holds code and schema only.
+The public YDA website (Squarespace) is separate and out of scope here. This repo holds code and schema only, with no member names/emails.
 
 ## Deploy
 
