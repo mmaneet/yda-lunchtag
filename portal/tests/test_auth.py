@@ -300,3 +300,61 @@ def test_onboard_tester_resets_on_every_login(auth_env, db_path, monkeypatch):
     assert store.get_player_id_for_email("onboard1@example.com", db_path=db_path) is None
     resp = client.get("/profile")
     assert resp.headers["Location"].endswith("/welcome")
+
+
+# --- granting admin from the Players page ------------------------------------
+
+
+def _admin_client(app, db_path, email="boss@yale.edu", name="Boss"):
+    client = onboarded_member(app, email, name)
+    store.set_role(email, "admin", db_path=db_path)
+    return client
+
+
+def test_admin_can_make_and_unmake_another_player_admin(auth_env, db_path):
+    app = create_app(db_path)
+    boss = _admin_client(app, db_path)
+    ava = onboarded_member(app, "ava@yale.edu", "Ava")
+    ava_id = store.get_player_id_for_email("ava@yale.edu", db_path=db_path)
+    assert ava.get("/lunchtag/admin/players").status_code == 302  # member: blocked
+
+    resp = boss.post(f"/lunchtag/admin/players/{ava_id}/role", data={"role": "admin"}, follow_redirects=True)
+    assert b"Ava is now an admin." in resp.data
+    assert store.get_role("ava@yale.edu", db_path=db_path) == "admin"
+    assert ava.get("/lunchtag/admin/players").status_code == 200  # takes effect immediately
+    assert resp.get_data(as_text=True).count("tag-admin") == 2  # Boss and Ava badged
+
+    boss.post(f"/lunchtag/admin/players/{ava_id}/role", data={"role": "member"})
+    assert store.get_role("ava@yale.edu", db_path=db_path) == "member"
+    assert ava.get("/lunchtag/admin/players").status_code == 302
+
+
+def test_admin_cannot_remove_own_admin(auth_env, db_path):
+    app = create_app(db_path)
+    boss = _admin_client(app, db_path)
+    boss_id = store.get_player_id_for_email("boss@yale.edu", db_path=db_path)
+    resp = boss.post(f"/lunchtag/admin/players/{boss_id}/role", data={"role": "member"}, follow_redirects=True)
+    assert b"can't remove your own admin access" in resp.data
+    assert store.get_role("boss@yale.edu", db_path=db_path) == "admin"
+
+
+def test_player_without_email_cannot_be_made_admin(auth_env, db_path):
+    from portal.storage.repo import Repository
+
+    app = create_app(db_path)
+    boss = _admin_client(app, db_path)
+    repo = Repository(db_path)
+    ghost = repo.add_player("No Email")
+    repo.close()
+    resp = boss.post(f"/lunchtag/admin/players/{ghost.id}/role", data={"role": "admin"}, follow_redirects=True)
+    assert b"Link an email to No Email first" in resp.data
+    assert [r for r in store.list_roles(db_path=db_path) if r[1] == "admin"] == [("boss@yale.edu", "admin")]
+
+
+def test_member_cannot_grant_admin(auth_env, db_path):
+    app = create_app(db_path)
+    ava = onboarded_member(app, "ava@yale.edu", "Ava")
+    ava_id = store.get_player_id_for_email("ava@yale.edu", db_path=db_path)
+    resp = ava.post(f"/lunchtag/admin/players/{ava_id}/role", data={"role": "admin"})
+    assert resp.status_code == 302 and resp.headers["Location"].endswith("/profile")
+    assert store.get_role("ava@yale.edu", db_path=db_path) == "member"

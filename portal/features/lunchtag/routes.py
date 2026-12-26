@@ -173,7 +173,33 @@ def admin_players():
         linked_emails=linked_emails,
         pool_ids=pool_ids,
         sitting_out=[p for p in players if not p.active and not p.deleted],
+        admin_ids=auth_store.admin_player_ids(db_path=current_app.config["DB_PATH"]),
+        my_player_id=auth_store.get_player_id_for_email(
+            session.get("user_email") or "", db_path=current_app.config["DB_PATH"]
+        ),
     )
+
+
+@bp.route("/admin/players/<int:player_id>/role", methods=["POST"])
+def admin_set_player_role(player_id: int):
+    """Grant or remove admin for a player. Roles are stored per sign-in email
+    (user_roles), so this applies to every email linked to the player."""
+    db = current_app.config["DB_PATH"]
+    repo = get_repo()
+    player = repo.get_player(player_id)
+    role = "admin" if request.form.get("role") == "admin" else "member"
+    emails = auth_store.emails_for_player(player_id, db_path=db)
+    if not emails:
+        flash(f"Link an email to {player.name} first — admin access follows their sign-in email.")
+    elif role == "member" and (session.get("user_email") or "").lower() in emails:
+        # Guard against locking yourself (and possibly everyone) out.
+        flash("You can't remove your own admin access. Ask another admin to do it.")
+    else:
+        for email in emails:
+            auth_store.set_role(email, role, db_path=db)
+        flash(f"{player.name} is now an admin." if role == "admin"
+              else f"{player.name} is no longer an admin.")
+    return redirect(url_for("lunchtag.admin_players"))
 
 
 @bp.route("/admin/players/<int:player_id>/email", methods=["POST"])

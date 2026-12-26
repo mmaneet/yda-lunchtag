@@ -283,6 +283,31 @@ def slack_users_by_player(db_path=None) -> dict[int, str]:
         conn.close()
 
 
+def emails_for_player(player_id: int, db_path=None) -> list[str]:
+    """Every email linked to a player (usually one)."""
+    conn = _open(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT email FROM player_emails WHERE player_id = ? ORDER BY email", (player_id,)
+        ).fetchall()
+        return [row["email"] for row in rows]
+    finally:
+        conn.close()
+
+
+def admin_player_ids(db_path=None) -> set[int]:
+    """Players with at least one linked email whose role is admin."""
+    conn = _open(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT pe.player_id FROM player_emails pe "
+            "JOIN user_roles ur ON ur.email = pe.email WHERE ur.role = 'admin'"
+        ).fetchall()
+        return {row["player_id"] for row in rows}
+    finally:
+        conn.close()
+
+
 def emails_by_player(db_path=None) -> dict[int, str]:
     conn = _open(db_path)
     try:

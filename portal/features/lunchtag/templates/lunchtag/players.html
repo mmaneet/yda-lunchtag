@@ -26,6 +26,7 @@
           {% else %}
             {% if player.active %}<span class="status-in">Participating</span>{% else %}<span class="status-out">Sitting out</span>{% endif %}
           {% endif %}
+          {% if player.id in admin_ids %}<span class="tag tag-admin">Admin</span>{% endif %}
         </p>
       </div>
     </div>
@@ -45,6 +46,18 @@
     <form class="form-row" action="{{ url_for('lunchtag.admin_toggle_player', player_id=player.id) }}" method="post">
       <input type="hidden" name="active" value="{{ 0 if player.active else 1 }}">
       <button type="submit">{% if player.active %}Opt out{% else %}Opt in{% endif %}</button>
+    </form>
+
+    <form class="form-row" action="{{ url_for('lunchtag.admin_set_player_role', player_id=player.id) }}" method="post">
+      {% if player.id in admin_ids %}
+        <input type="hidden" name="role" value="member">
+        <button class="ghost" type="submit" {% if player.id == my_player_id %}disabled title="You can't remove your own admin access"{% endif %}
+                onclick="return confirm('Remove admin access for {{ player.name }}?')">Remove admin</button>
+      {% else %}
+        <input type="hidden" name="role" value="admin">
+        <button class="ghost" type="submit" {% if not linked_emails.get(player.id) %}disabled title="Link an email first"{% endif %}
+                onclick="return confirm('Make {{ player.name }} an admin? They will be able to manage players, push pairings, edit templates, and reset data.')">Make admin</button>
+      {% endif %}
     </form>
 
     <form class="form-row" action="{{ url_for('lunchtag.admin_delete_player', player_id=player.id) }}" method="post">

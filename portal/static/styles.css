@@ -827,3 +827,5 @@ th, td {
 .status-in { color: #2e7d32; font-weight: 600; }
 .status-out { color: var(--danger); font-weight: 600; }
 .tag-pool { margin-left: 6px; background: #e8eef7; border-color: var(--yale-blue); color: var(--yale-blue); font-size: 0.75rem; padding: 1px 8px; }
+.tag-admin { margin-left: 6px; background: #fff6de; border-color: #b8860b; color: #7a5a00; font-size: 0.75rem; padding: 1px 8px; }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
