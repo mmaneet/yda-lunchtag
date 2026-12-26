@@ -107,19 +107,18 @@ def set_notifications_enabled(enabled: bool, db_path=None) -> None:
 # --- transports -------------------------------------------------------------
 
 
-def _build_message(to: str, subject: str, body: str) -> EmailMessage:
+def _build_message(to: str, subject: str, body: str, from_addr: str | None = None) -> EmailMessage:
     msg = EmailMessage()
-    msg["From"] = os.environ.get("MAIL_FROM", os.environ.get("SMTP_USERNAME", ""))
+    msg["From"] = from_addr or os.environ.get("MAIL_FROM", os.environ.get("SMTP_USERNAME", ""))
     msg["To"] = to
     msg["Subject"] = subject
     msg.set_content(body)
     return msg
 
 
-def _send_via_gmail(msg: EmailMessage) -> str:
+def _send_via_gmail(msg: EmailMessage, client_id: str, client_secret: str, refresh_token: str) -> str:
     """Send through the Gmail API as the account that granted the refresh
-    token (gmail.send scope) — this is how mail goes out from a personal
-    Yale address. See scripts/get_gmail_token.py for the one-time consent."""
+    token (gmail.send scope only — the portal cannot read mail)."""
     import base64
 
     import requests
@@ -127,9 +126,9 @@ def _send_via_gmail(msg: EmailMessage) -> str:
     token_resp = requests.post(
         "https://oauth2.googleapis.com/token",
         data={
-            "client_id": os.environ["GMAIL_CLIENT_ID"],
-            "client_secret": os.environ["GMAIL_CLIENT_SECRET"],
-            "refresh_token": os.environ["GMAIL_REFRESH_TOKEN"],
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "refresh_token": refresh_token,
             "grant_type": "refresh_token",
         },
         timeout=15,
@@ -147,11 +146,45 @@ def _send_via_gmail(msg: EmailMessage) -> str:
     return "sent"
 
 
-def send_email(to: str, subject: str, body: str) -> str:
-    """Send one email; returns 'sent' or 'dry-run' (nothing configured).
-    Transport preference: Gmail API (personal-account sending) > SMTP."""
+def sender_info(db_path=None) -> dict:
+    """Which account outgoing email comes from, for the admin page.
+    mode: 'connected' (an admin linked their address on the site),
+    'server' (credentials in Railway env vars), or 'none' (dry-run)."""
+    from portal import mail_sender
+
+    if os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET"):
+        email = mail_sender.connected_email(db_path=db_path)
+        if email:
+            return {"mode": "connected", "email": email}
     if all(os.environ.get(k) for k in ("GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN")):
-        return _send_via_gmail(_build_message(to, subject, body))
+        return {"mode": "server", "email": os.environ.get("MAIL_FROM", "")}
+    if os.environ.get("SMTP_HOST"):
+        return {"mode": "server", "email": os.environ.get("MAIL_FROM", os.environ.get("SMTP_USERNAME", ""))}
+    return {"mode": "none", "email": ""}
+
+
+def send_email(to: str, subject: str, body: str, db_path=None) -> str:
+    """Send one email; returns 'sent' or 'dry-run' (nothing configured).
+    Transport preference: the admin-connected sending account (Message
+    templates page) > Gmail API credentials in env vars > SMTP. A connected
+    account that fails raises rather than silently sending from someone
+    else's address; the run summary counts it and the admin reconnects."""
+    from portal import mail_sender
+
+    web_client = os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET")
+    creds = mail_sender.credentials(db_path=db_path) if web_client else None
+    if creds:
+        email, refresh_token = creds
+        return _send_via_gmail(
+            _build_message(to, subject, body, from_addr=email),
+            os.environ["GOOGLE_CLIENT_ID"], os.environ["GOOGLE_CLIENT_SECRET"], refresh_token,
+        )
+    if all(os.environ.get(k) for k in ("GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN")):
+        return _send_via_gmail(
+            _build_message(to, subject, body),
+            os.environ["GMAIL_CLIENT_ID"], os.environ["GMAIL_CLIENT_SECRET"],
+            os.environ["GMAIL_REFRESH_TOKEN"],
+        )
     host = os.environ.get("SMTP_HOST")
     if not host:
         log.info("[dry-run] email to %s: %s", to, subject)
@@ -455,7 +488,7 @@ def send_pairing_notifications(repo, session_id: int, db_path=None, channels=ALL
             elif profile is None or profile.email_notifications:
                 body = render_pairing_email(first_name, partners, db_path=db_path)
                 try:
-                    result = send_email(to, get_email_subject(db_path=db_path), body)
+                    result = send_email(to, get_email_subject(db_path=db_path), body, db_path=db_path)
                 except Exception:
                     log.exception("Email to %s failed", to)
                     result = "failed"
@@ -546,7 +579,7 @@ def send_admin_reminder(db_path=None) -> dict:
     ctx = {"website_url": base_url()}
     subject = render_message("admin_reminder_subject", ctx, db_path=db_path)
     body = render_message("admin_reminder_body", ctx, db_path=db_path)
-    results = [send_email(a, subject, body) for a in admins]
+    results = [send_email(a, subject, body, db_path=db_path) for a in admins]
     return {
         "admins": len(admins),
         "sent": results.count("sent"),

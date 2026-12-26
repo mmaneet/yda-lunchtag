@@ -9,6 +9,40 @@
   </p>
 </section>
 
+<section class="panel" id="sender">
+  <h3>Sending account</h3>
+  {% if sender.mode == "connected" %}
+  <p>Emails are sent from <strong>{{ sender.email }}</strong>.</p>
+  {% elif sender.mode == "server" %}
+  <p>Emails are sent from <strong>{{ sender.email or "the server's built-in account" }}</strong> (set up on the server).</p>
+  {% else %}
+  <p>No sending account is set up, so emails are not being sent.</p>
+  {% endif %}
+  <p class="muted">
+    {% if auth_on and sender.email != user_email %}
+    To send from your own Yale address instead, press the button and approve
+    the Google screen. The portal can only <em>send</em> mail as you — it can't
+    read your inbox — and the newest admin to connect replaces the previous one.
+    {% elif sender.mode == "connected" %}
+    The portal can only <em>send</em> mail as you — it can't read your inbox.
+    Another admin can take over by pressing "Send from my address" on this page.
+    {% endif %}
+  </p>
+  <div class="actions">
+    {% if auth_on and sender.email != user_email %}
+    <form action="{{ url_for('lunchtag.admin_connect_gmail') }}" method="post">
+      <button type="submit">Send from my address ({{ user_email }})</button>
+    </form>
+    {% endif %}
+    {% if sender.mode == "connected" %}
+    <form action="{{ url_for('lunchtag.admin_disconnect_gmail') }}" method="post"
+          onsubmit="return confirm('Stop sending from {{ sender.email }}?')">
+      <button class="ghost" type="submit">Disconnect</button>
+    </form>
+    {% endif %}
+  </div>
+</section>
+
 {% for item in items %}
 <section class="panel template-block" id="{{ item.key }}">
   <div class="template-head">

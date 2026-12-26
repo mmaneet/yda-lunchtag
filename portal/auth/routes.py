@@ -30,6 +30,10 @@ from portal.auth.policy import check_sign_in
 bp = Blueprint("auth", __name__)
 
 _OAUTH_CLIENT_KEY = "lunchtag_google_oauth"
+_GMAIL_CLIENT_KEY = "lunchtag_google_gmail_oauth"
+# Session flag set by the admin "Send from my address" button so the shared
+# /auth/callback knows the round-trip is a mail-sending grant, not a sign-in.
+GMAIL_CONNECT_FLAG = "gmail_connect"
 
 # Blueprints whose endpoints signed-in non-admins may reach, deny-by-default.
 # Within a member blueprint, endpoints named admin_* stay admin-only — new
@@ -87,6 +91,19 @@ def init_auth(app: Flask) -> None:
             server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
             client_kwargs={"scope": "openid email profile"},
         )
+        # Same Google client, asked for one extra permission (send mail only).
+        # Used solely by the admin "Send from my address" button; ordinary
+        # sign-in never requests it. Shares /auth/callback, so no extra
+        # redirect URI has to be registered in the Google Cloud console.
+        from portal.mail_sender import GMAIL_SEND_SCOPE
+
+        app.extensions[_GMAIL_CLIENT_KEY] = oauth.register(
+            name="google_gmail",
+            client_id=app.config["GOOGLE_CLIENT_ID"],
+            client_secret=app.config["GOOGLE_CLIENT_SECRET"],
+            server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
+            client_kwargs={"scope": f"openid email {GMAIL_SEND_SCOPE}"},
+        )
 
     @app.before_request
     def require_login():
@@ -132,6 +149,7 @@ def login():
 def google_login():
     if not auth_enabled():
         return redirect(url_for("index"))
+    session.pop(GMAIL_CONNECT_FLAG, None)  # this round-trip is a sign-in
     redirect_uri = url_for("auth.callback", _external=True)
     # hd is only a login hint (pre-selects the Yale account chooser); the
     # real domain check happens on the verified ID token claims in callback().
@@ -142,6 +160,8 @@ def google_login():
 def callback():
     if not auth_enabled():
         return redirect(url_for("index"))
+    if session.pop(GMAIL_CONNECT_FLAG, None):
+        return _finish_gmail_connect()
     try:
         token = _google_client().authorize_access_token()
     except Exception:
@@ -161,6 +181,54 @@ def callback():
     session["user_email"] = email
     session["user_name"] = claims.get("name") or ""
     return redirect(url_for("index"))
+
+
+def start_gmail_connect():
+    """Send the signed-in admin to Google to approve sending mail as them.
+    Called from the admin-gated lunchtag.admin_connect_gmail route."""
+    session[GMAIL_CONNECT_FLAG] = True
+    return current_app.extensions[_GMAIL_CLIENT_KEY].authorize_redirect(
+        url_for("auth.callback", _external=True),
+        access_type="offline",   # ask for a long-lived refresh token
+        prompt="consent",        # Google only reissues one when consent is shown
+        login_hint=session.get("user_email", ""),
+    )
+
+
+def _finish_gmail_connect():
+    """Second half of "Send from my address". Never signs anyone in or changes
+    the session's identity: it only stores a send-mail credential, and only
+    when the Google account that approved is the signed-in admin's own."""
+    from portal import mail_sender
+
+    back = redirect(url_for("lunchtag.admin_templates"))
+    me = session.get("user_email")
+    if not me or current_role() != "admin":
+        return redirect(url_for("index"))
+    try:
+        token = current_app.extensions[_GMAIL_CLIENT_KEY].authorize_access_token()
+    except Exception:
+        flash("Couldn't connect your address (Google sign-off was cancelled or failed). Nothing changed.")
+        return back
+    claims = token.get("userinfo") or {}
+    email = (claims.get("email") or "").strip().lower()
+    refresh_token = token.get("refresh_token")
+    granted = (token.get("scope") or "").split()
+    problem = None
+    if email != me or not claims.get("email_verified"):
+        problem = f"You approved as {email or 'another account'}, but you're signed in as {me}."
+    elif mail_sender.GMAIL_SEND_SCOPE not in granted:
+        problem = "Google didn't grant permission to send email — tick that box on the approval screen."
+    elif not refresh_token:
+        problem = "Google didn't return a long-lived credential."
+    if problem:
+        if refresh_token:
+            mail_sender.revoke(refresh_token)
+        flash(f"{problem} Nothing changed — please try again.")
+        return back
+    mail_sender.connect(email, refresh_token, db_path=current_app.config.get("DB_PATH"))
+    flash(f"Done — LunchTag emails will now be sent from {email}.")
+    return back
 
 
 def dummy_emails() -> list[str]:

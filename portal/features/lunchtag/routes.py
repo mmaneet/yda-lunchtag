@@ -508,7 +508,32 @@ def admin_templates():
             "customized": notifications.get_template(key, db_path=db) != spec["default"],
             "preview": preview, "error": error,
         })
-    return render_template("lunchtag/templates.html", items=items)
+    return render_template("lunchtag/templates.html", items=items,
+                           sender=notifications.sender_info(db))
+
+
+@bp.route("/admin/sender/connect", methods=["POST"])
+def admin_connect_gmail():
+    """Start "Send from my address": the signed-in admin approves, at Google,
+    letting the portal send mail as them. Finishes in auth.callback."""
+    from portal.auth import routes as auth_routes
+
+    if not auth_routes.auth_enabled():
+        flash("Google sign-in isn't configured here, so an address can't be connected.")
+        return redirect(url_for("lunchtag.admin_templates"))
+    return auth_routes.start_gmail_connect()
+
+
+@bp.route("/admin/sender/disconnect", methods=["POST"])
+def admin_disconnect_gmail():
+    from portal import mail_sender
+
+    mail_sender.disconnect(db_path=current_app.config["DB_PATH"])
+    flash("Sending account disconnected. " + {
+        "server": "Emails go out from the server's built-in account again.",
+        "none": "No sending account is set up now, so emails won't be sent until an admin connects one.",
+    }.get(notifications.sender_info(current_app.config["DB_PATH"])["mode"], ""))
+    return redirect(url_for("lunchtag.admin_templates"))
 
 
 @bp.route("/admin/email-template")

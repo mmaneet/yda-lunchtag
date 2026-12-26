@@ -45,7 +45,7 @@ def test_pairing_notifications_content_and_counts(db_path, monkeypatch):
     sent_emails = []
     slack_posts = []
     monkeypatch.setattr(notifications, "send_email",
-                        lambda to, subject, body: (sent_emails.append((to, subject, body)), "sent")[1])
+                        lambda to, subject, body, **kw: (sent_emails.append((to, subject, body)), "sent")[1])
     monkeypatch.setattr(notifications, "post_slack",
                         lambda text: (slack_posts.append(text), "sent")[1])
 
@@ -101,7 +101,7 @@ def test_opted_out_member_gets_no_email(db_path, monkeypatch):
     repo.confirm_draft(sid, 0.0)
     sent = []
     monkeypatch.setattr(notifications, "send_email",
-                        lambda to, subject, body: (sent.append(to), "sent")[1])
+                        lambda to, subject, body, **kw: (sent.append(to), "sent")[1])
     monkeypatch.setattr(notifications, "post_slack", lambda text: "sent")
     summary = notifications.send_pairing_notifications(repo, sid, db_path=db_path)
     assert sent == ["ava@yale.edu"]
@@ -115,7 +115,7 @@ def test_admin_reminder_targets_admins_only(db_path, monkeypatch):
     store.set_role("member@yale.edu", "member", db_path=db_path)
     sent = []
     monkeypatch.setattr(notifications, "send_email",
-                        lambda to, subject, body: (sent.append(to), "sent")[1])
+                        lambda to, subject, body, **kw: (sent.append(to), "sent")[1])
     result = notifications.send_admin_reminder(db_path=db_path)
     assert result["admins"] == 1
     assert sent == ["boss@yale.edu"]
@@ -185,7 +185,7 @@ def test_custom_template_overrides_default(db_path, monkeypatch):
     repo.confirm_draft(sid, 0.0)
     sent = []
     monkeypatch.setattr(notifications, "send_email",
-                        lambda to, subject, body: (sent.append((subject, body)), "sent")[1])
+                        lambda to, subject, body, **kw: (sent.append((subject, body)), "sent")[1])
     monkeypatch.setattr(notifications, "post_slack", lambda text: "sent")
     notifications.send_pairing_notifications(repo, sid, db_path=db_path)
     assert sent[0] == ("Lunch time!", "Yo Ava, you got Ben.")
@@ -243,7 +243,7 @@ def test_admin_reminder_uses_editable_template(db_path, monkeypatch):
     notifications.set_template("admin_reminder_subject", "Go go go", db_path=db_path)
     sent = []
     monkeypatch.setattr(notifications, "send_email",
-                        lambda to, subject, body: (sent.append(subject), "sent")[1])
+                        lambda to, subject, body, **kw: (sent.append(subject), "sent")[1])
     notifications.send_admin_reminder(db_path=db_path)
     assert sent == ["Go go go"]
 
@@ -271,7 +271,7 @@ def test_slack_dm_respects_toggle_and_missing_users(db_path, monkeypatch):
         dms.append((email, text))
         return "no-slack-user" if email == "cara@yale.edu" else "sent"
     monkeypatch.setattr(notifications, "send_slack_dm", fake_dm)
-    monkeypatch.setattr(notifications, "send_email", lambda *a: "sent")
+    monkeypatch.setattr(notifications, "send_email", lambda *a, **kw: "sent")
     monkeypatch.setattr(notifications, "post_slack", lambda text: "sent")
 
     summary = notifications.send_pairing_notifications(repo, sid, db_path=db_path)
@@ -316,7 +316,7 @@ def test_dm_uses_stored_slack_id_over_email_lookup(db_path, monkeypatch):
     calls = []
     monkeypatch.setattr(notifications, "send_slack_dm",
                         lambda email, text, user_id=None: (calls.append((email, user_id)), "sent")[1])
-    monkeypatch.setattr(notifications, "send_email", lambda *a: "sent")
+    monkeypatch.setattr(notifications, "send_email", lambda *a, **kw: "sent")
     monkeypatch.setattr(notifications, "post_slack", lambda text: "sent")
     notifications.send_pairing_notifications(repo, sid, db_path=db_path)
     assert ("ava@yale.edu", None) in calls      # no stored ID -> email lookup
@@ -348,7 +348,7 @@ def test_channel_selection_limits_sends(db_path, monkeypatch):
     sid = repo.create_draft(1, 0.0, [[a.id, b.id]])
     repo.confirm_draft(sid, 0.0)
     calls = {"email": 0, "dm": 0, "channel": 0}
-    monkeypatch.setattr(notifications, "send_email", lambda *a: (calls.__setitem__("email", calls["email"] + 1), "sent")[1])
+    monkeypatch.setattr(notifications, "send_email", lambda *a, **kw: (calls.__setitem__("email", calls["email"] + 1), "sent")[1])
     monkeypatch.setattr(notifications, "send_slack_dm", lambda *a, **k: (calls.__setitem__("dm", calls["dm"] + 1), "sent")[1])
     monkeypatch.setattr(notifications, "post_slack", lambda t: (calls.__setitem__("channel", calls["channel"] + 1), "sent")[1])
     notifications.send_pairing_notifications(repo, sid, db_path=db_path, channels=("dm",))
@@ -367,7 +367,7 @@ def test_failed_email_does_not_abort_run(db_path, monkeypatch):
     store.link_player_email("ben@yale.edu", b.id, db_path=db_path)
     sid = repo.create_draft(1, 0.0, [[a.id, b.id]])
     repo.confirm_draft(sid, 0.0)
-    def flaky(to, subject, body):
+    def flaky(to, subject, body, **kw):
         if to == "ava@yale.edu":
             raise RuntimeError("smtp hiccup")
         return "sent"
@@ -389,7 +389,7 @@ def test_admin_reminder_respects_per_admin_switch(auth_env, db_path, monkeypatch
     store.set_role("maria@yale.edu", "admin", db_path=db_path)
     sent = []
     monkeypatch.setattr(notifications, "send_email",
-                        lambda to, subject, body: (sent.append(to), "sent")[1])
+                        lambda to, subject, body, **kw: (sent.append(to), "sent")[1])
     notifications.send_admin_reminder(db_path=db_path)
     assert sorted(sent) == ["boss@yale.edu", "maria@yale.edu"]  # on by default
     # Boss switches his own reminder off from the Players page.
