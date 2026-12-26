@@ -60,6 +60,14 @@
       {% endif %}
     </form>
 
+    {% if player.id in admin_ids %}
+    {% set reminder_on = linked_emails.get(player.id) not in reminder_off %}
+    <form class="form-row" action="{{ url_for('lunchtag.admin_set_player_reminder', player_id=player.id) }}" method="post">
+      <input type="hidden" name="enabled" value="{{ 0 if reminder_on else 1 }}">
+      <button class="ghost" type="submit">Sunday reminder: {{ 'on' if reminder_on else 'off' }}</button>
+    </form>
+    {% endif %}
+
     <form class="form-row" action="{{ url_for('lunchtag.admin_delete_player', player_id=player.id) }}" method="post">
       <button class="danger" type="submit">Soft delete</button>
     </form>

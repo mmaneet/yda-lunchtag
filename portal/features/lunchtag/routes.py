@@ -174,10 +174,23 @@ def admin_players():
         pool_ids=pool_ids,
         sitting_out=[p for p in players if not p.active and not p.deleted],
         admin_ids=auth_store.admin_player_ids(db_path=current_app.config["DB_PATH"]),
+        reminder_off=auth_store.admin_reminder_off_emails(db_path=current_app.config["DB_PATH"]),
         my_player_id=auth_store.get_player_id_for_email(
             session.get("user_email") or "", db_path=current_app.config["DB_PATH"]
         ),
     )
+
+
+@bp.route("/admin/players/<int:player_id>/reminder", methods=["POST"])
+def admin_set_player_reminder(player_id: int):
+    """Turn the Sunday reminder email on or off for one admin."""
+    db = current_app.config["DB_PATH"]
+    player = get_repo().get_player(player_id)
+    enabled = request.form.get("enabled") == "1"
+    for email in auth_store.emails_for_player(player_id, db_path=db):
+        auth_store.set_admin_reminder(email, enabled, db_path=db)
+    flash(f"Sunday reminder emails turned {'on' if enabled else 'off'} for {player.name}.")
+    return redirect(url_for("lunchtag.admin_players"))
 
 
 @bp.route("/admin/players/<int:player_id>/role", methods=["POST"])
@@ -383,7 +396,7 @@ def admin_confirm_draft(session_id: int):
         )
         flash("Notifications are sending in the background — open this round in History to see the summary.")
     else:
-        flash("Notifications are off — enable with: python -m portal.cli notifications on")
+        flash(notifications.status_text(current_app.config["DB_PATH"]))
     return redirect(url_for("lunchtag.admin_history"))
 
 
@@ -459,7 +472,7 @@ def admin_resend_notifications(session_id: int):
     if not channels:
         flash("Pick at least one channel.")
     elif not notifications.notifications_enabled(current_app.config["DB_PATH"]):
-        flash("Notifications are off — enable with: python -m portal.cli notifications on")
+        flash(notifications.status_text(current_app.config["DB_PATH"]))
     else:
         notifications.send_in_background(
             current_app.config["DB_PATH"], session_id, channels,

@@ -52,7 +52,8 @@ def main() -> None:
     link.add_argument("player_id", type=int)
 
     notif = sub.add_parser("notifications")
-    notif.add_argument("action", choices=["on", "off", "status"])
+    notif.add_argument("action", choices=["on", "off", "status", "pause", "resume"])
+    notif.add_argument("until", nargs="?", help="for pause: resume date, YYYY-MM-DD")
 
     sub.add_parser("remind-admins")
     sub.add_parser("slack-backfill")
@@ -137,8 +138,16 @@ def main() -> None:
         from portal import notifications
 
         if args.action == "status":
-            state = "on" if notifications.notifications_enabled() else "off"
-            print(f"Notifications are {state}.")
+            print(notifications.status_text())
+        elif args.action == "pause":
+            if not args.until:
+                print("Usage: notifications pause YYYY-MM-DD")
+                return
+            notifications.set_paused_until(args.until)
+            print(notifications.status_text())
+        elif args.action == "resume":
+            notifications.set_paused_until(None)
+            print(notifications.status_text())
         else:
             notifications.set_notifications_enabled(args.action == "on")
             print(f"Notifications turned {args.action}.")
@@ -162,8 +171,7 @@ def main() -> None:
         from portal import notifications
 
         if not notifications.notifications_enabled():
-            print("Notifications are off — skipping admin reminder. "
-                  "Enable with: python -m portal.cli notifications on")
+            print("Skipping admin reminder:", notifications.status_text())
             return
         result = notifications.send_admin_reminder()
         print(

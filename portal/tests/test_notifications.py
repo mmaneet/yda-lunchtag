@@ -376,3 +376,76 @@ def test_failed_email_does_not_abort_run(db_path, monkeypatch):
     counts = notifications.send_pairing_notifications(repo, sid, db_path=db_path, channels=("email",))
     assert counts["emails_sent"] == 1 and counts["emails_dry_run"] == 1
     repo.close()
+
+
+def test_admin_reminder_respects_per_admin_switch(auth_env, db_path, monkeypatch):
+    from portal.tests.conftest import onboarded_member
+
+    _clean_env(monkeypatch)
+    app = create_app(db_path)
+    boss = onboarded_member(app, "boss@yale.edu", "Boss")
+    onboarded_member(app, "maria@yale.edu", "Maria")
+    store.set_role("boss@yale.edu", "admin", db_path=db_path)
+    store.set_role("maria@yale.edu", "admin", db_path=db_path)
+    sent = []
+    monkeypatch.setattr(notifications, "send_email",
+                        lambda to, subject, body: (sent.append(to), "sent")[1])
+    notifications.send_admin_reminder(db_path=db_path)
+    assert sorted(sent) == ["boss@yale.edu", "maria@yale.edu"]  # on by default
+    # Boss switches his own reminder off from the Players page.
+    boss_id = store.get_player_id_for_email("boss@yale.edu", db_path=db_path)
+    html = boss.get("/lunchtag/admin/players").get_data(as_text=True)
+    assert html.count("Sunday reminder: on") == 2
+    boss.post(f"/lunchtag/admin/players/{boss_id}/reminder", data={"enabled": "0"})
+    assert "Sunday reminder: off" in boss.get("/lunchtag/admin/players").get_data(as_text=True)
+    sent.clear()
+    result = notifications.send_admin_reminder(db_path=db_path)
+    assert sent == ["maria@yale.edu"] and result["admins"] == 1
+    # And back on.
+    boss.post(f"/lunchtag/admin/players/{boss_id}/reminder", data={"enabled": "1"})
+    sent.clear()
+    notifications.send_admin_reminder(db_path=db_path)
+    assert sorted(sent) == ["boss@yale.edu", "maria@yale.edu"]
+
+
+def test_pause_until_date_blocks_sends_then_resumes(auth_env, db_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    _clean_env(monkeypatch)
+    notifications.set_notifications_enabled(True, db_path=db_path)
+    today = datetime.now(timezone.utc).date()
+    assert notifications.notifications_enabled(db_path=db_path) is True
+
+    notifications.set_paused_until(today + timedelta(days=10), db_path=db_path)
+    assert notifications.notifications_enabled(db_path=db_path) is False
+    assert "paused until" in notifications.status_text(db_path=db_path)
+
+    # Confirming a round while paused records no notification run.
+    app = create_app(db_path)
+    store.set_role("boss@yale.edu", "admin", db_path=db_path)
+    repo = Repository(db_path)
+    a = repo.add_player("Ava"); b = repo.add_player("Ben")
+    repo.close()
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["user_email"] = "boss@yale.edu"
+    client.post("/lunchtag/admin/draft/generate")
+    repo = Repository(db_path)
+    sid = repo.get_draft().session_id
+    repo.close()
+    resp = client.post(f"/lunchtag/admin/draft/{sid}/confirm", follow_redirects=True)
+    assert b"paused until" in resp.data
+    repo = Repository(db_path)
+    assert repo.notification_runs(sid) == []
+    repo.close()
+
+    # The pause ends on its date with no one touching anything.
+    notifications.set_paused_until(today, db_path=db_path)
+    assert notifications.notifications_enabled(db_path=db_path) is True
+    notifications.set_paused_until(today - timedelta(days=3), db_path=db_path)
+    assert notifications.notifications_enabled(db_path=db_path) is True
+    # A pause never overrides the master switch being off; clearing works.
+    notifications.set_paused_until(None, db_path=db_path)
+    notifications.set_notifications_enabled(False, db_path=db_path)
+    assert notifications.notifications_enabled(db_path=db_path) is False
+    assert "are off" in notifications.status_text(db_path=db_path)

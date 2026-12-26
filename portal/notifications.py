@@ -44,10 +44,58 @@ def base_url() -> str:
     return os.environ.get("PORTAL_BASE_URL", "https://lunchtag.yaledebate.org").rstrip("/")
 
 
-def notifications_enabled(db_path=None) -> bool:
+PAUSED_UNTIL_KEY = "notifications_paused_until"  # ISO date, e.g. 2027-01-17
+
+
+def paused_until(db_path=None):
+    """The date notifications resume, if a pause is in effect today (UTC);
+    otherwise None. The pause ends by itself — on that date sends work again."""
+    from datetime import date, datetime, timezone
+
     from portal.auth import store
 
-    return store.get_setting(NOTIFICATIONS_ENABLED_KEY, db_path=db_path) == "1"
+    raw = store.get_setting(PAUSED_UNTIL_KEY, default="", db_path=db_path) or ""
+    try:
+        until = date.fromisoformat(raw.strip())
+    except ValueError:
+        return None
+    return until if datetime.now(timezone.utc).date() < until else None
+
+
+def set_paused_until(until, db_path=None) -> None:
+    """Pause all notifications until this date (a date or ISO string); pass
+    None to clear the pause."""
+    from datetime import date
+
+    from portal.auth import store
+
+    if until is None:
+        value = ""
+    else:
+        value = (until if isinstance(until, date) else date.fromisoformat(str(until))).isoformat()
+    store.set_setting(PAUSED_UNTIL_KEY, value, db_path=db_path)
+
+
+def notifications_enabled(db_path=None) -> bool:
+    """True when the master switch is on and no pause is in effect."""
+    from portal.auth import store
+
+    if store.get_setting(NOTIFICATIONS_ENABLED_KEY, db_path=db_path) != "1":
+        return False
+    return paused_until(db_path=db_path) is None
+
+
+def status_text(db_path=None) -> str:
+    """One line describing whether sends will happen, for flashes and the CLI."""
+    from portal.auth import store
+
+    if store.get_setting(NOTIFICATIONS_ENABLED_KEY, db_path=db_path) != "1":
+        return "Notifications are off — enable with: python -m portal.cli notifications on"
+    until = paused_until(db_path=db_path)
+    if until is not None:
+        return (f"Notifications are paused until {until:%B %-d, %Y} and resume on their own that day "
+                "(change with: python -m portal.cli notifications pause|resume).")
+    return "Notifications are on."
 
 
 def set_notifications_enabled(enabled: bool, db_path=None) -> None:
@@ -486,10 +534,15 @@ def send_in_background(db_path, session_id: int, channels=ALL_CHANNELS, *, sync:
 
 
 def send_admin_reminder(db_path=None) -> dict:
-    """Sunday-evening nudge to every admin to generate and push pairings."""
+    """Sunday-evening nudge to generate and push pairings, sent to every admin
+    who has not switched the reminder off (Players page)."""
     from portal.auth import store
 
-    admins = [email for email, role in store.list_roles(db_path=db_path) if role == "admin"]
+    off = store.admin_reminder_off_emails(db_path=db_path)
+    admins = [
+        email for email, role in store.list_roles(db_path=db_path)
+        if role == "admin" and email not in off
+    ]
     ctx = {"website_url": base_url()}
     subject = render_message("admin_reminder_subject", ctx, db_path=db_path)
     body = render_message("admin_reminder_body", ctx, db_path=db_path)

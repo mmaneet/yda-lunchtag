@@ -199,6 +199,27 @@ def list_roles(db_path=None) -> list[tuple[str, str]]:
         conn.close()
 
 
+# --- weekly admin reminder: per-admin switch --------------------------------
+
+ADMIN_REMINDER_OFF_KEY = "admin_reminder_off"  # comma-separated emails that opted out
+
+
+def admin_reminder_off_emails(db_path=None) -> set[str]:
+    raw = get_setting(ADMIN_REMINDER_OFF_KEY, default="", db_path=db_path) or ""
+    return {e.strip().lower() for e in raw.split(",") if e.strip()}
+
+
+def set_admin_reminder(email: str, enabled: bool, db_path=None) -> None:
+    """Turn the Sunday 'push pairings' reminder on or off for one admin."""
+    off = admin_reminder_off_emails(db_path=db_path)
+    email = email.strip().lower()
+    if enabled:
+        off.discard(email)
+    else:
+        off.add(email)
+    set_setting(ADMIN_REMINDER_OFF_KEY, ",".join(sorted(off)), db_path=db_path)
+
+
 # --- player_emails (account → player link) ---------------------------------
 
 
